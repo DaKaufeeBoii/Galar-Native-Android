@@ -6,6 +6,9 @@
 #include <dlfcn.h>
 #include <sys/ucontext.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/uio.h>   // process_vm_readv (fault kind without ESR)
+#endif
 #include <sys/mman.h>
 #include <libkern/OSCacheControl.h>
 #include <mach/mach.h>
@@ -98,7 +101,7 @@ void dm_backtrace(uint64_t fp) {
 // ---------- Page fault hooks (write-protect dirty page tracking) ----------
 // Called in registration order before on_crash prints the crash state; returning 1 = handled (return directly and re-execute the faulting instruction); the crash path is taken only when all return 0.
 // Hooks run in signal handler context: only table lookups / atomic operations / mprotect are allowed, no memory allocation and no locking.
-#define MAX_FAULT_HOOK 8
+#define MAX_FAULT_HOOK 4
 static int (*g_fault_hook[MAX_FAULT_HOOK])(void *addr, int is_write, void *uc);
 static void (*g_write_prep[MAX_FAULT_HOOK])(void *addr, size_t len);
 static int g_nfault_hook, g_nwrite_prep;
@@ -106,132 +109,6 @@ void dm_fault_hook_register(int (*fn)(void *addr, int is_write, void *uc)) {
     if (g_nfault_hook >= MAX_FAULT_HOOK) die("too many page fault hooks");
     g_fault_hook[g_nfault_hook++] = fn;
 }
-
-#if defined(__aarch64__) || defined(__arm64__)
-#define VFX_RESCUE_SLOTS 8
-#define VFX_RESCUE_SIZE  (16 * 1024 * 1024)
-static uint8_t s_vfx_rescue_pool[VFX_RESCUE_SLOTS][VFX_RESCUE_SIZE] __attribute__((aligned(4096)));
-static _Atomic int s_vfx_rescue_idx;
-static _Atomic(uint8_t *) s_last_vfx_buf;
-static __thread uint8_t *t_last_vfx_buf;
-
-static __thread uint64_t tl_last_fault_pc;
-static __thread int tl_fault_repeats;
-
-static int vfx_null_rescue_hook(void *addr, int is_write, void *uc_) {
-    // Only intercept NULL or near-NULL dereferences (< 4KB, illegal page 0)
-    if ((uintptr_t)addr >= 0x1000) return 0;
-
-    ucontext_t *uc = (ucontext_t *)uc_;
-    uint64_t pc = (uint64_t)DM_UC_SS(uc).__pc;
-    uint64_t lr = (uint64_t)DM_UC_SS(uc).__lr;
-    module_t *m = module_of((void *)pc);
-    module_t *m_lr = module_of((void *)lr);
-
-    uint8_t *rescue = t_last_vfx_buf ? t_last_vfx_buf : atomic_load(&s_last_vfx_buf);
-    if (!rescue) {
-        int slot = atomic_fetch_add(&s_vfx_rescue_idx, 1) % VFX_RESCUE_SLOTS;
-        rescue = s_vfx_rescue_pool[slot];
-        t_last_vfx_buf = rescue;
-        atomic_store(&s_last_vfx_buf, rescue);
-    }
-
-    // If fault occurred in host code, check if invoked from guest
-    if (!m && !m_lr) {
-        uint64_t fp = (uint64_t)DM_UC_SS(uc).__fp;
-        uint64_t ra[16]; int n = frame_walk(fp, ra, 16);
-        for (int i = 0; i < n; i++) {
-            module_t *gm = module_of((void *)ra[i]);
-            if (gm) {
-                fprintf(stderr, "[dm] RESCUED: NULL deref in host pc=%#llx called from guest %s+%#llx (returning to guest)\n",
-                        (unsigned long long)pc, gm->name, (unsigned long long)(ra[i] - (uint64_t)gm->base));
-                DM_UC_SS(uc).__pc = ra[i];
-                DM_UC_SS(uc).__x[0] = (uint64_t)rescue;
-                return 1;
-            }
-        }
-        return 0;
-    }
-
-    uint64_t rel_pc = m ? (pc - (uint64_t)m->base) : 0;
-    uint64_t rel_lr = m_lr ? (lr - (uint64_t)m_lr->base) : 0;
-
-    // Track repeating faults at the same PC to prevent infinite signal loops
-    if (pc == tl_last_fault_pc) {
-        tl_fault_repeats++;
-    } else {
-        tl_last_fault_pc = pc;
-        tl_fault_repeats = 0;
-    }
-
-    // -------------------------------------------------------------
-    // Guard: If the same instruction faulted again, setting registers
-    // didn't satisfy it. Safely complete the call by returning to lr!
-    // -------------------------------------------------------------
-    if (tl_fault_repeats >= 1) {
-        if (lr >= 0x1000) {
-            fprintf(stderr, "[dm] RESCUED: Bypassing unrecoverable call at pc=%s+%#llx (repeats=%d) -> returning to lr=%s+%#llx\n",
-                    m ? m->name : "host", (unsigned long long)rel_pc,
-                    tl_fault_repeats,
-                    m_lr ? m_lr->name : "host", (unsigned long long)rel_lr);
-            DM_UC_SS(uc).__pc = lr;
-            DM_UC_SS(uc).__x[0] = (uint64_t)rescue;
-            tl_fault_repeats = 0;
-            return 1;
-        }
-        return 0; // cannot bypass if lr is invalid
-    }
-
-    // -------------------------------------------------------------
-    // Case 1: LZ4 Decompressor write loop in main (Shield & Sword)
-    // Destination pointer is x20
-    // -------------------------------------------------------------
-    if (m && !strcmp(m->name, "main") && rel_pc >= 0x1865300 && rel_pc <= 0x1865600 && DM_UC_SS(uc).__x[20] == 0) {
-        int slot = atomic_fetch_add(&s_vfx_rescue_idx, 1) % VFX_RESCUE_SLOTS;
-        rescue = s_vfx_rescue_pool[slot];
-        t_last_vfx_buf = rescue;
-        atomic_store(&s_last_vfx_buf, rescue);
-
-        DM_UC_SS(uc).__x[20] = (uint64_t)rescue;
-
-        uint64_t fp = (uint64_t)DM_UC_SS(uc).__fp;
-        if (fp >= 0x1000 && (fp & 7) == 0) {
-            uint64_t *saved_x20 = (uint64_t *)(fp - 8);
-            if (*saved_x20 == 0) *saved_x20 = (uint64_t)rescue;
-        }
-
-        fprintf(stderr, "[dm] RESCUED: NULL destination buffer at main+%#llx (redirected x20 to 16MB emergency buffer slot %d)\n",
-                (unsigned long long)rel_pc, slot);
-        return 1;
-    }
-
-    // -------------------------------------------------------------
-    // Case 2: Post-decompression or Asset Initialization / Read / Write
-    // Intercepts any read or write through near-NULL in guest modules.
-    // Relocates any register whose value is in Page 0 (< 0x1000)
-    // to point into the rescue buffer, preserving any offset.
-    // -------------------------------------------------------------
-    int redirected = 0;
-    for (int i = 0; i < 29; i++) {
-        uint64_t val = DM_UC_SS(uc).__x[i];
-        if (val < 0x1000) {
-            DM_UC_SS(uc).__x[i] = (uint64_t)rescue + val;
-            redirected = 1;
-        }
-    }
-
-    if (redirected) {
-        fprintf(stderr, "[dm] RESCUED: NULL deref addr=%#llx (%s) at pc=%s+%#llx lr=%s+%#llx (redirected registers to emergency buffer)\n",
-                (unsigned long long)(uintptr_t)addr,
-                is_write ? "write" : "read",
-                m ? m->name : "host", (unsigned long long)rel_pc,
-                m_lr ? m_lr->name : "host", (unsigned long long)rel_lr);
-        return 1;
-    }
-
-    return 0;
-}
-#endif
 static void (*g_res_report)(uint32_t tick, const char *why);   // Resource count callback (registered by the graphics layer, called by diag.c per tick / event)
 void dm_res_report_register(void (*fn)(uint32_t tick, const char *why)) { g_res_report = fn; }
 void (*dm_res_report_cb(void))(uint32_t, const char *) { return g_res_report; }
@@ -258,15 +135,41 @@ static void crash_gate(int sig) {
     if (none == me) _exit(128 + sig);
     for (;;) pause();
 }
-__attribute__((weak)) int dm_crypto_emu(ucontext_t *uc);   // crypto_emu.c (Linux / Android on ARM64)
+__attribute__((weak)) int dm_crypto_emu(ucontext_t *uc);
+__attribute__((weak)) int dm_lse_emu(ucontext_t *uc);   // crypto_emu.c: LSE swaps on ARMv8.0 CPUs (#33)   // crypto_emu.c (Linux / Android on ARM64)
 __attribute__((weak)) void dm_crash_log_copy(void);   // android_main.c: the log copied to Download/ now (its copy there is refreshed every 5 s: a crash's record was missing from it, #57); open / read / write only
 __attribute__((weak)) void dm_crash_note(int in_game);   // android_main.c: "this run crashed" for the next start (boot_state), and whether the pc was in the game's own code; only write() inside
+#ifdef __ANDROID__
+// Android's own crash report after ours: the handler that was there before crash_install (bionic's debuggerd handler, handed over by ART's libsigchain) runs once
+//   our record is written, so the system writes its tombstone (every thread's backtrace, registers, memory maps) and the run counts as a native crash. Before,
+//   the handler ended the run with _exit(139): Android saw a plain exit (ApplicationExitInfo "exit self", status 139) and kept no tombstone for the debug report
+//   (DebugBundle.java) to collect. DM_CRASH_CHAIN=0 in env.txt: the old _exit only
+static struct sigaction g_prev_sa[NSIG]; static unsigned char g_prev_ok[NSIG]; static int g_chain = 1;
+static void on_crash(int sig, siginfo_t *si, void *uc_);
+// 1: the earlier handler ran and the caller returns from the signal handler. The debuggerd handler writes the tombstone and puts back the default action, so
+//   returning runs the faulting instruction again, which now ends the process the default way (a signal the kernel did not raise is sent again by that handler).
+//   Should neither happen, crash_gate's 15 s alarm still ends the run (on_crash again → _exit)
+static int crash_chain(int sig, siginfo_t *si, void *uc) {
+    if (!g_chain || sig <= 0 || sig >= NSIG || sig == SIGALRM || !g_prev_ok[sig]) return 0;
+    struct sigaction *o = &g_prev_sa[sig];
+    if (o->sa_flags & SA_SIGINFO) { if (!o->sa_sigaction || o->sa_sigaction == on_crash) return 0; o->sa_sigaction(sig, si, uc); }
+    else { if (o->sa_handler == SIG_DFL || o->sa_handler == SIG_IGN || !o->sa_handler) return 0; o->sa_handler(sig); }
+    return 1;
+}
+#endif
 static void on_crash(int sig, siginfo_t *si, void *uc_) {
     ucontext_t *uc = uc_;
     if (sig == SIGTRAP && g_trap_hook && g_trap_hook(uc)) return;
-    if (sig == SIGILL && dm_crypto_emu && dm_crypto_emu(uc)) return;   // an ARMv8 crypto instruction the CPU lacks (the emulator's ARM translation): done in software, crypto_emu.c
+    if (sig == SIGILL && dm_crypto_emu && dm_crypto_emu(uc)) return;
+    if (sig == SIGILL && dm_lse_emu && dm_lse_emu(uc)) return;   // an LSE swap the rewriter wrote, on a CPU without LSE: done as an atomic exchange, crypto_emu.c   // an ARMv8 crypto instruction the CPU lacks (the emulator's ARM translation): done in software, crypto_emu.c
     if (sig == SIGSEGV || sig == SIGBUS) {
         int is_write = (int)((DM_UC_ESR(uc) >> 6) & 1);   // The WnR bit of ESR
+#ifdef __linux__
+        if (!dm_uc_rec(uc, ESR_MAGIC)) {   // no ESR record (the Android Emulator's ARM translation): a fault on a page the kernel reads is a write
+            uint8_t b; struct iovec l = { &b, 1 }, r = { si->si_addr, 1 };
+            is_write = process_vm_readv(getpid(), &l, 1, &r, 1, 0) == 1 ? 1 : -1;   // -1: unknown (device memory the kernel will not read for us): hooks decide by their own pages
+        }
+#endif
         for (int i = 0; i < g_nfault_hook; i++) if (g_fault_hook[i](si->si_addr, is_write, uc)) return;
     }
     crash_gate(sig);
@@ -284,12 +187,23 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
         n += snprintf(b + n, sizeof b - n, "\n");
         if (write(2, b, (size_t)n) < 0) {}
         if (dm_crash_log_copy) dm_crash_log_copy();
+#ifdef __ANDROID__
+        if (crash_chain(sig, si, uc)) return;
+#endif
         _exit(128 + sig);
     }
     funlockfile(stderr);
     fprintf(stderr, "[dm] CRASH sig=%d", sig);
     off("addr", (uint64_t)si->si_addr); off("pc", DM_UC_SS(uc).__pc); off("lr", DM_UC_SS(uc).__lr);
     fprintf(stderr, " sp=%#llx\n", DM_UC_SS(uc).__sp);
+#ifdef __linux__
+    if (sig == SIGSEGV || sig == SIGBUS) {   // the mappings around the faulting address (code / permissions / file), from /proc/self/maps
+        FILE *mf = fopen("/proc/self/maps", "r"); char ln[300]; uintptr_t fa = (uintptr_t)si->si_addr;
+        while (mf && fgets(ln, sizeof ln, mf)) { unsigned long s0, e0; if (sscanf(ln, "%lx-%lx", &s0, &e0) == 2 && e0 + 0x400000 > fa && s0 < fa + 0x400000) fprintf(stderr, "[dm]   map %s", ln); }
+        if (mf) fclose(mf);
+        fprintf(stderr, "[dm]   si_code %d\n", si->si_code);
+    }
+#endif
     for (int i = 0; i < 29; i++) fprintf(stderr, "x%d=%#llx%s", i, DM_UC_SS(uc).__x[i], i % 6 == 5 ? "\n" : " ");
     fprintf(stderr, "\n");
     // What the registers point at: the first six words of each readable target (read with vm_read_overwrite, which fails instead of faulting); a word inside a module prints as a module offset, so an object's vtable names its class
@@ -299,6 +213,15 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
         fprintf(stderr, "[dm] *x%d:", i);
         for (int k = 0; k < 6; k++) off("", w[k]);
         fputc('\n', stderr);
+        // one level further: a word that points at an object whose first word is in a module (its vtable). The heap a game loader allocates from sits at
+        //   [loader + 8] (Dynamax crash #211: alloc(size, 16) at main+0x5dd7b8 came back null): its vtable tells which allocator ran dry
+        int said = 0;
+        for (int k = 0; k < 6; k++) { uint64_t v[1]; vm_size_t g2 = 0;
+            if (w[k] < 0x100000000ull || (w[k] & 7) || module_of((void *)w[k])) continue;
+            if (vm_read_overwrite(mach_task_self(), (vm_address_t)w[k], sizeof v, (vm_address_t)v, &g2) != KERN_SUCCESS || g2 != sizeof v || !module_of((void *)v[0])) continue;
+            if (!said++) fprintf(stderr, "[dm] *x%d's objects:", i);
+            fprintf(stderr, " [%d]", k); off("", v[0]); }
+        if (said) fputc('\n', stderr);
     }
     dm_backtrace(DM_UC_SS(uc).__fp);
     // Stack scan: when the frame chain is broken (a return address was overwritten, pc = lr lands on garbage) the backtrace prints nothing; scan 512 words up from sp and list everything that resolves to a module / host symbol (nearest callers first)
@@ -322,7 +245,11 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
         }
         fputc('\n', stderr); }
     if (g_dump_hook) g_dump_hook();
+    { extern void nvn_vk_crumbs_dump(const char *why) __attribute__((weak)); if (nvn_vk_crumbs_dump) nvn_vk_crumbs_dump("CPU crash"); }   // (vk_crumbs.h: the GPU work in flight; a driver crash in a submit names it)
     fflush(stderr); if (dm_crash_log_copy) dm_crash_log_copy();   // (the crash record into the copy a player finds: android_main.c)
+#ifdef __ANDROID__
+    if (crash_chain(sig, si, uc)) return;
+#endif
     _exit(128 + sig);
 }
 // The signal alternate stack is per thread: every guest thread must call this when it starts running (only then can the crash state be printed on the alternate stack on a stack overflow)
@@ -339,9 +266,6 @@ void crash_thread_init(void) {
 }
 void crash_install(void) {
     crash_thread_init();
-#if defined(__aarch64__) || defined(__arm64__)
-    dm_fault_hook_register(vfx_null_rescue_hook);
-#endif
     struct sigaction sa = {.sa_sigaction = on_crash, .sa_flags = SA_SIGINFO | SA_ONSTACK};
     sigaction(SIGALRM, &sa, 0);
     // Both watchdogs are turned on only when a test explicitly sets DM_WATCH / DM_WATCH_STALL: the product (the player launches from the desktop, no environment variables) turns on neither.
@@ -354,5 +278,14 @@ void crash_install(void) {
         pthread_t th; if (pthread_create(&th, NULL, watchdog_main, NULL)) die("watchdog thread");
         pthread_detach(th);
     }
+#ifdef __ANDROID__
+    { const char *e = getenv("DM_CRASH_CHAIN"); g_chain = !(e && *e == '0'); }
+    { int sigs[] = { SIGSEGV, SIGBUS, SIGILL, SIGTRAP };
+      for (unsigned i = 0; i < sizeof sigs / sizeof *sigs; i++) { struct sigaction o; memset(&o, 0, sizeof o);
+          if (sigaction(sigs[i], &sa, &o)) continue;
+          if ((o.sa_flags & SA_SIGINFO) && o.sa_sigaction == on_crash) continue;   // (installed twice: the handler from before the first time stays the one chained to)
+          g_prev_sa[sigs[i]] = o; g_prev_ok[sigs[i]] = 1; } }
+#else
     sigaction(SIGSEGV, &sa, 0); sigaction(SIGBUS, &sa, 0); sigaction(SIGILL, &sa, 0); sigaction(SIGTRAP, &sa, 0);
+#endif
 }
