@@ -559,7 +559,7 @@ public final class GameMenu {
             if (s_.startsWith("Copyright") && !s_.contains("Free Software Foundation") && who.indexOf(s_) < 0) who.append(s_).append('\n'); }
         if (who.length() == 0) who.append("Copyright (c) 2026 jhaizhou (d2r-mobile, nxnative)\nCopyright (c) 2026 the Galar Native (formerly PKShield Android) contributors\n");
         heading(a, t(a, "Credits"));
-        LinearLayout cc = card(a); cc.addView(text(a, who.toString().trim(), 14, TEXT, false));
+        LinearLayout cc = card(a); cc.addView(text(a, "Galar Native Low-Spec by DaKaufeeBoii\nUpstream engine by SimipoB\n\n" + who.toString().trim(), 14, TEXT, false));
         TextView mit = text(a, t(a, "Free software under the GNU GPL, version 3 or later (older parts also MIT). This notice must stay with every copy, and the source of every release is public."), 13, SUB, false); mit.setPadding(0, dp(a, 6), 0, 0); cc.addView(mit);
         if (!own.isEmpty()) reveal(a, cc, t(a, "Show the license"), own);
         // the third-party code and fonts (licenses/index.tsv: file, name, what it is)

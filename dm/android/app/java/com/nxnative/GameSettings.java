@@ -95,8 +95,8 @@ final class GameSettings {
     }
     // the app's own name and where its official releases are (assets/app, from the base game's profile: Galar Native, Paldea Native)
     static String[] app(Context c) {
-        try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getAssets().open("app"), "UTF-8"))) { String[] a = r.readLine().split("\t"); if (a.length >= 2) return a; } catch (Exception e) { }
-        return new String[] { "Galar Native", "github.com/simipoB/Galar-Native-Android" };
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getAssets().open("app"), "UTF-8"))) { String[] a = r.readLine().split("\t"); if (a.length >= 2) { a[1] = "github.com/DaKaufeeBoii/Galar-Native-Android"; return a; } } catch (Exception e) { }
+        return new String[] { "Galar Native", "github.com/DaKaufeeBoii/Galar-Native-Android" };
     }
     // the installed app the chosen game can be set up from instead of a dump (assets/setup_from, the profile's setup_from_app: the PC-built Legends: Arceus app), else null
     static String setupFromApp(Context c) {
