@@ -839,7 +839,8 @@ public final class SetupActivity extends Activity {
                 ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true); toolEnv(this, pb, py, dm, bin, workers());
                 p = pb.start();
                 BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream())); String ln;
-                while ((ln = r.readLine()) != null) { final String l = ln; try {
+                java.util.LinkedList<String> tail = new java.util.LinkedList<>();
+                while ((ln = r.readLine()) != null) { final String l = ln; tail.add(l); if (tail.size() > 15) tail.removeFirst(); try {
                     if (l.startsWith("STEP ")) { String[] f = l.split(" ", 3); String[] nn = f[1].split("/"); int n = Integer.parseInt(nn[0]), of = Integer.parseInt(nn[1]); stepNo[0] = n; stepName[0] = f[2]; stepOf[0] = of;
                         runOnUiThread(() -> { bar.setProgress((n - 1) * 100); show(T.t(this, "Step %s of %s: %s", n, of, step(f[2])) + "..."); }); }
                     else if (l.startsWith("PROGRESS ")) {
@@ -852,7 +853,7 @@ public final class SetupActivity extends Activity {
                     else if (l.startsWith("OFFER move")) offerMove = true;
                     else if (l.startsWith("MOVING")) runOnUiThread(() -> show(T.t(this, "Moving your files into the app...")));
                     else if (l.startsWith("FAILED")) err = l.substring(6).trim(); } catch (RuntimeException e) { } }
-                if (p.waitFor() != 0 && err == null) err = "setup stopped (" + p.exitValue() + ")";
+                if (p.waitFor() != 0 && err == null) err = "setup stopped (" + p.exitValue() + ")\n" + String.join("\n", tail);
             } catch (Exception e) { err = e.toString(); if (p != null) p.destroy(); }
             final String e2 = err;
             runOnUiThread(() -> { getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); running = false; ticker.removeCallbacks(tickRun); done.accept(e2); refresh(); });
