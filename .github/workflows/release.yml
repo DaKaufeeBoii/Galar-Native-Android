@@ -1,0 +1,52 @@
+name: Build and Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version tag (e.g. v1.0.6-lowspec)'
+        required: true
+        default: 'v1.0.6-lowspec'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git curl python3-venv build-essential cmake ninja-build
+
+      - name: Build APK
+        run: |
+          bash scripts/build_apk_pc.sh
+
+      - name: Prepare release asset
+        id: prep
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VER="${{ github.event.inputs.version }}"
+          else
+            VER="${{ github.ref_name }}"
+          fi
+          APK_NAME="Galar-Native_${VER}.apk"
+          cp "$HOME/psa-build/PokemonShield.apk" "${{ github.workspace }}/${APK_NAME}"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.prep.outputs.version }}
+          name: Galar Native ${{ steps.prep.outputs.version }}
+          files: ${{ github.workspace }}/${{ steps.prep.outputs.apk_name }}
+          generate_release_notes: true
