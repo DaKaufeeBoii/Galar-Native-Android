@@ -38,8 +38,8 @@ jobs:
           else
             VER="${{ github.ref_name }}"
           fi
-          APK_NAME="Galar-Native_${VER}.apk"
-          cp "$HOME/psa-build/PokemonShield.apk" "${{ github.workspace }}/${APK_NAME}"
+          APK_NAME="Galar-Native-lowspec.apk"
+          cp "$HOME/psa-build/GalarNative.apk" "${{ github.workspace }}/${APK_NAME}"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
 
