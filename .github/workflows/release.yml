@@ -26,6 +26,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y git curl python3-venv build-essential cmake ninja-build
 
+      - name: Restore signing keystore
+        if: ${{ secrets.ANDROID_KEYSTORE_B64 != '' }}
+        run: |
+          mkdir -p "$HOME/psa-build"
+          echo "${{ secrets.ANDROID_KEYSTORE_B64 }}" | base64 -d > "$HOME/psa-build/debug.keystore"
+
       - name: Build APK
         run: |
           bash scripts/build_apk_pc.sh

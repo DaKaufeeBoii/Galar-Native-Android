@@ -12,7 +12,7 @@ import java.util.Locale;
 
 final class BuildSigner {
     // SHA-256 of the release certificate (CN=nxnative debug, dm/android/probe/out/debug.keystore): the digest `apksigner verify --print-certs` shows
-    static final String RELEASE_CERT = "a5f49b44b6181758d82504f3beb0851c92093f454c792b49688728130673a070";
+    static final String RELEASE_CERT = "504764c97af5995a3b8ca7e1cd1bd7a54117bae00e8b296df4ac928de7cdac12";
 
     static String sha256(byte[] der) {
         try {
