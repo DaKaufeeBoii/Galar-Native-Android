@@ -99,5 +99,5 @@ else   # an earlier build's copies in $LIBS would otherwise still go into the AP
 step "8/8 the APK"
 OUT="$WORK/$(python3 "$REPO/dm/games/game.py" $GAME app_name | tr -d ' ').apk"   # GalarNative.apk / PaldeaNative.apk
 python3 "$A/tools/build_apk.py" --game $GAME --libs "$LIBS" --pylib "$PY/prefix/lib/python3.14" --capstone-py "$WORK/capstone-py/capstone" --bt "$BT" --jar "$JAR" \
-    --ks "$WORK/debug.keystore" --out "$OUT"
+    --ks "$WORK/debug.keystore" ${VERSION:+--version "$VERSION"} ${VERSION_NAME:+--version-name "$VERSION_NAME"} --out "$OUT"
 echo; echo "done: $OUT (install it, open it, choose your game files and keys)"

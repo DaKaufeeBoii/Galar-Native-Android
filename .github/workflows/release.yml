@@ -37,6 +37,13 @@ jobs:
 
       - name: Build APK
         run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VER="${{ github.event.inputs.version }}"
+          else
+            VER="${{ github.ref_name }}"
+          fi
+          export VERSION_NAME="${VER#v}"
+          export VERSION="${{ github.run_number }}"
           bash scripts/build_apk_pc.sh
 
       - name: Prepare release asset
