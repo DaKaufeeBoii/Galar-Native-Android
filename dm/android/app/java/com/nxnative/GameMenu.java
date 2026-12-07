@@ -570,6 +570,12 @@ public final class GameMenu {
         }
     }
     private static void system(Activity a) {
+        heading(a, t(a, "Game"));
+        action(a, t(a, "Restart game"), t(a, "Closes and relaunches the game without touching your save files."), () -> {
+            Intent i = a.getPackageManager().getLaunchIntentForPackage(a.getPackageName());
+            if (i != null) { i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK); a.startActivity(i); }
+            Runtime.getRuntime().exit(0);
+        });
         heading(a, t(a, "Graphics driver"));
         action(a, t(a, "Graphics driver"), DriverPackages.label(DriverPackages.current(a)), () -> go("driver"));
         heading(a, t(a, "Language"));
