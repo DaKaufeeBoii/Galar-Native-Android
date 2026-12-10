@@ -223,9 +223,9 @@ HLE_FORCE("_ZN2nn3ldn10InitializeEv", "local wireless over the phone's Wi-Fi (of
     if (mode == 0 && !(room && *room)) { LOG("[ldn] local play is off (menu: Online, Local wireless; DM_LDN=1 or solo turns it on)"); r = RES_FAIL; }
     else if (mode == 2 && !(room && *room)) {
         static int seeded; if (!seeded++) srand((unsigned)time(NULL) ^ (unsigned)getpid());
-        g_solo = 1; g_ip = 0x7F000001u; g_mask = 0xFF000000u;
+        g_solo = 1; g_ip = 0x0A0D0001u; g_mask = 0xFFFF0000u;
         for (int k = 0; k < MAXN; k++) g_member[k] = -1; g_state = ST_INIT; g_reason = 0;
-        LOG("[ldn] local play in solo mode (127.0.0.1, virtual den lobby)"); }
+        LOG("[ldn] local play in solo mode (10.13.0.1, virtual den lobby)"); }
     else if (mods_on()) { LOG("[RED] [ldn] local play is off while mods are on: switch them off in the menu, Mods (play with others only on the unmodified game)"); r = RES_FAIL; }
     else if ((g_relay = room && *room) && !relay_start()) { LOG("[RED] [ldn] the online room could not be joined (see [relay] above): local play is off"); r = RES_FAIL; }
     else if (g_relay) { g_ip = relay_vip(); g_mask = 0xFFFF0000u; relay_on_left(peer_left); for (int k = 0; k < MAXN; k++) g_member[k] = -1; g_state = ST_INIT; g_reason = 0;
@@ -256,7 +256,6 @@ static Result create(const uint8_t *nc, const uint8_t *sc, const uint8_t *uc) {
     int16_t ver; memcpy(&ver, nc + 0x14, 2); node_set(g_ni, 0, g_ip, (const char *)uc, ver); g_ni[LDN + 0x17] = 1;
     memcpy(g_sec, sc, sizeof g_sec);
     if (g_solo) {
-        g_ni[LDN + 0x12] = 1;
         g_state = ST_AP_CREATED; g_node = 0; ev();
         LOG("[ldn] hosting solo virtual lobby");
         pthread_mutex_unlock(&g_mu); return RES_OK;
