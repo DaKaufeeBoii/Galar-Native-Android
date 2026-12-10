@@ -31,7 +31,7 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { C_STICK, C_CAM, C_RSTICK, C_A, C_B, C_X, C_Y, C_L, C_R, C_ZL, C_ZR, C_PLUS, C_MINUS, C_UP, C_DOWN, C_LEFT, C_RIGHT, C_THROW, C_MENU, C_BACK, C_SEL, C_LOCK, C_L3, C_R3, NCTL };   // (C_MENU: the ☰ button, the in-game settings; C_BACK: the game's own Back; C_L3 / C_R3: pressing the sticks)
+enum { C_STICK, C_CAM, C_RSTICK, C_A, C_B, C_X, C_Y, C_L, C_R, C_ZL, C_ZR, C_PLUS, C_MINUS, C_UP, C_DOWN, C_LEFT, C_RIGHT, C_THROW, C_MENU, C_BACK, C_SEL, C_LOCK, C_L3, C_R3, C_RESET, NCTL };   // (C_MENU: the ☰ button, the in-game settings; C_BACK: the game's own Back; C_L3 / C_R3: pressing the sticks; C_RESET: quick game restart)
 typedef struct { float cx, cy, r; int glyph, shown; uint64_t btn; } ctl;
 static ctl g_c[NCTL];
 static float g_w, g_h;
@@ -67,7 +67,7 @@ static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ?
 
 // ---------- the player's layout (the in-game editor): position, size and visibility of each control, kept in <files>/touch_layout.txt ----------
 // One line per changed control: "<name> <x / width> <y / height> <radius / height> <shown>"; controls without a line keep the default layout
-static const char *const CTL_NAME[NCTL] = { "stick", "camera", "rstick", "a", "b", "x", "y", "l", "r", "zl", "zr", "plus", "minus", "up", "down", "left", "right", "throw", "menu", "back", "sel", "lock", "l3", "r3" };
+static const char *const CTL_NAME[NCTL] = { "stick", "camera", "rstick", "a", "b", "x", "y", "l", "r", "zl", "zr", "plus", "minus", "up", "down", "left", "right", "throw", "menu", "back", "sel", "lock", "l3", "r3", "reset" };
 static struct { int set; float fx, fy, fr; int shown; } g_ov[NCTL];
 static char g_lay_path[1100]; static int g_lay_loaded;
 void touch_ui_set_dir(const char *dir) { snprintf(g_lay_path, sizeof g_lay_path, "%s/touch_layout.txt", dir); g_lay_loaded = 0; }
@@ -100,8 +100,9 @@ static void sel_to_win(float lx, float ly, float *x, float *y);
 static int g_edge_run = -1, g_ride_swipe = -1;
 static int edge_run(void) { if (g_edge_run < 0) { const char *e = getenv("DM_TOUCH_EDGE_RUN"); g_edge_run = GESTURES_ON && !(e && !strcmp(e, "off")); } return g_edge_run; }
 static int ride_swipe(void) { if (g_ride_swipe < 0) { const char *e = getenv("DM_TOUCH_RIDE_SWIPE"); g_ride_swipe = GESTURES_ON && !(e && !strcmp(e, "off")); } return g_ride_swipe; }
-static int g_l3r3 = -1;
+static int g_l3r3 = -1, g_reset_btn = -1;
 static int l3r3_on(void) { if (g_l3r3 < 0) { const char *e = getenv("DM_TOUCH_L3R3"); g_l3r3 = e && !strcmp(e, "on"); } return g_l3r3; }
+static int reset_on(void) { if (g_reset_btn < 0) { const char *e = getenv("DM_TOUCH_RESET"); g_reset_btn = !(e && !strcmp(e, "off")); } return g_reset_btn; }
 // Floating sticks (DM_TOUCH_STICKS=floating, Controls → Touch controls): the movement stick's base comes to wherever the thumb lands on the left half (below the top
 // row), and the right half is the camera alone, by dragging (no right stick on screen). Fixed (default): the sticks where the layout puts them, as on Joy-Cons.
 // Asked for by a player whose thumbs kept hitting the game's own touch buttons (the Poké Ball / satchel) around the fixed sticks
@@ -144,6 +145,7 @@ static void layout(float w, float h) {
     g_c[C_LOCK] = (ctl){ w - 0.68f * s, h - 0.58f * s, 0.040f * s, OVL_G_NONE, GESTURES_ON && ball, 0 }; }  // lock-on (g_lockon), above the ball
     g_c[C_RSTICK] = (ctl){ w - 0.80f * s, h - 0.19f * s, 0.11f * s, OVL_G_NONE, 1, 0 };
     g_c[C_MENU] = (ctl){ w * 0.5f - 0.24f * s, 0.06f * s, mr, OVL_G_NONE, 1, 0 };   // ☰ just left of −, at the top centre: the settings (front_open_menu); no Switch button
+    g_c[C_RESET] = (ctl){ w * 0.5f + 0.24f * s, 0.06f * s, mr, OVL_G_NONE, 1, 0 };  // ⏻ just right of +, at the top centre: quick game restart (front_open_menu(2))
     // L3 / R3 (pressing a stick in, #108): small buttons just above each stick, outside its touch area (1.3 x its radius) and clear of the D-pad and A B X Y on
     //   16:9 to 20:9 screens; hide or move them in the layout editor like any other
     g_c[C_L3] = (ctl){ g_c[C_STICK].cx, g_c[C_STICK].cy - 0.22f * s, 0.05f * s, OVL_G_L3, 1, DM_BTN_LS };
@@ -163,6 +165,7 @@ static void layout(float w, float h) {
     { float k = size_k(); if (k != 1.0f) for (int c = 0; c < NCTL; c++) if (c != C_CAM && c != C_SEL && c != C_BACK) {
         g_c[c].r *= k; g_c[c].cx = clampf(g_c[c].cx, g_c[c].r, w - g_c[c].r); g_c[c].cy = clampf(g_c[c].cy, g_c[c].r, h - g_c[c].r); } }
     if (!l3r3_on()) g_c[C_L3].shown = g_c[C_R3].shown = 0;   // (an option, off by default: the layout editor's own choice only counts while it is on)
+    if (!reset_on()) g_c[C_RESET].shown = 0;
     if (float_on()) g_c[C_RSTICK].shown = g_c[C_R3].shown = 0;   // (floating: the right half drags the camera; R3 went with the stick it sat on)
     { int rs_off(void); if (rs_off()) g_c[C_RSTICK].shown = g_c[C_R3].shown = 0; }   // (DM_TOUCH_RSTICK=off: the right stick hidden, whatever the saved layout says)
     if (!g_stick_on) { g_stick_x = g_knob_x = g_c[C_STICK].cx; g_stick_y = g_knob_y = g_c[C_STICK].cy; }
@@ -184,7 +187,7 @@ static int g_cam_pct = -1, g_cam_stick = -1, g_rs_off = -1;
 static int cam_pct(void) { if (g_cam_pct < 0) { const char *e = getenv("DM_TOUCH_CAM_SENS"); int v = e ? atoi(e) : 100; g_cam_pct = v < 25 || v > 300 ? 100 : v; } return g_cam_pct; }
 static int cam_stick(void) { if (g_cam_stick < 0) { const char *e = getenv("DM_TOUCH_CAMERA"); g_cam_stick = e && !strcmp(e, "stick"); } return g_cam_stick; }
 int rs_off(void) { if (g_rs_off < 0) { const char *e = getenv("DM_TOUCH_RSTICK"); g_rs_off = e && !strcmp(e, "off"); } return g_rs_off; }
-static int ctl_off(int c) { return ((c == C_L3 || c == C_R3) && !l3r3_on()) || ((c == C_RSTICK || c == C_R3) && rs_off()); }   // left out entirely, the layout editor too
+static int ctl_off(int c) { return ((c == C_L3 || c == C_R3) && !l3r3_on()) || ((c == C_RSTICK || c == C_R3) && rs_off()) || (c == C_RESET && !reset_on()); }   // left out entirely, the layout editor too
 static int hit(int c, float x, float y, float slack) {
     const ctl *k = &g_c[c]; float dx = x - k->cx, dy = y - k->cy, r = k->r * slack;
     return k->shown && dx * dx + dy * dy <= r * r;
@@ -585,6 +588,7 @@ void touch_ui_event(const AInputEvent *e, float w, float h, uint64_t *btn, int32
             if (sb) { dm_input_press(sb, 80000000ull); click_locked(); g_cam_vx = g_cam_vy = 0; }
         }
         for (int i = 0; i < 10; i++) if (g_ptr[i].id == id && g_ptr[i].target == C_MENU && hit(C_MENU, g_ptr[i].x, g_ptr[i].y, 1.5f)) { click_locked(); front_open_menu(0); }
+        for (int i = 0; i < 10; i++) if (g_ptr[i].id == id && g_ptr[i].target == C_RESET && hit(C_RESET, g_ptr[i].x, g_ptr[i].y, 1.5f)) { click_locked(); front_open_menu(2); }
         for (int i = 0; i < 10; i++) if (g_ptr[i].id == id) { if (g_ptr[i].target == C_CAM) g_cam_vx = g_cam_vy = 0; g_ptr[i].id = -1; }
     }
     // A finger the system never lifted: every move (and every new finger) lists all fingers down, so one held here that the event does not list has gone without
@@ -704,6 +708,15 @@ static void menu_icon(dm_ovl_item *it, int *n, int max, const ctl *c, float a) {
     for (int k = -1; k <= 1; k++) { dm_ovl_item *o = add(it, n, max, c->cx, c->cy, c->r, OVL_RRECT, 255, 255, 255, 0.95f * a);
         if (o) { o->x = c->cx - bw / 2; o->y = c->cy + k * c->r * 0.30f - bh / 2; o->w = bw; o->h = bh; o->radius = 0.5f; } }
 }
+// the reset button: a bubble with a white power/restart ring and top stem
+static void reset_icon(dm_ovl_item *it, int *n, int max, const ctl *c, int on, float a) {
+    bubble(it, n, max, c, on, 0, a);
+    float r = c->r;
+    dm_ovl_item *o = add(it, n, max, c->cx, c->cy + r * 0.05f, r * 0.42f, OVL_RING, 255, 255, 255, 0.95f * a);
+    if (o) o->ring = 0.26f;
+    o = add(it, n, max, c->cx, c->cy, r, OVL_RRECT, 255, 255, 255, 0.95f * a);
+    if (o) { o->x = c->cx - r * 0.08f; o->y = c->cy - r * 0.55f; o->w = r * 0.16f; o->h = r * 0.48f; o->radius = 0.5f; }
+}
 // the back button, as the game draws its button prompts (the Satchel's "B Back"): a near-white disc with a dark B, a faint shadow; pressed = greyer
 static void back_button(dm_ovl_item *it, int *n, int max, const ctl *c, int on, float a) {
     float r = c->r, x = c->cx, y = c->cy; int v = on ? 190 : 238;
@@ -733,7 +746,8 @@ void touch_ui_setting(const char *key, const char *value) {
     else if (!strcmp(key, "DM_TOUCH_EDGE_RUN")) g_edge_run = GESTURES_ON && !(value && !strcmp(value, "off"));
     else if (!strcmp(key, "DM_TOUCH_RIDE_SWIPE")) g_ride_swipe = GESTURES_ON && !(value && !strcmp(value, "off"));
     else if (!strcmp(key, "DM_TOUCH_SIZE")) { float v = value ? (float)atof(value) : 100.0f; g_size = (v < 80 || v > 130 ? 100.0f : v) / 100.0f; g_w = g_h = 0; }   // (laid out again at the next frame)
-    else if (!strcmp(key, "DM_TOUCH_L3R3")) { g_l3r3 = value && !strcmp(value, "on"); g_w = g_h = 0; }   // (laid out again on the next frame)
+    else if (strcmp(key, "DM_TOUCH_L3R3") == 0) { g_l3r3 = value && !strcmp(value, "on"); g_w = g_h = 0; }   // (laid out again on the next frame)
+    else if (strcmp(key, "DM_TOUCH_RESET") == 0) { g_reset_btn = !(value && !strcmp(value, "off")); g_w = g_h = 0; }
     else if (!strcmp(key, "DM_TOUCH_STICKS")) { g_float = value && !strcmp(value, "floating"); g_w = g_h = 0; }
     else if (!strcmp(key, "DM_TOUCH_CAM_SENS")) { int v = value ? atoi(value) : 100; g_cam_pct = v < 25 || v > 300 ? 100 : v; }
     else if (!strcmp(key, "DM_TOUCH_CAMERA")) g_cam_stick = value && !strcmp(value, "stick");
@@ -769,7 +783,7 @@ int front_overlay(dm_ovl_item *it, int max, int width, int height) {
             if (GESTURES_ON && !k->shown && !g_ov[c].set && c != C_PLUS && c != C_MINUS && c != C_STICK && c != C_MENU) continue;
             float a = k->shown ? 1.0f : 0.3f;
             if (c == C_STICK || c == C_RSTICK) compass(it, &n, max, a, k->cx, k->cy, k->cx, k->cy, k->r);
-            else if (c == C_THROW) pokeball(it, &n, max, k, 0, a); else if (c == C_MENU) menu_icon(it, &n, max, k, a); else bubble(it, &n, max, k, 0, 0, a);
+            else if (c == C_THROW) pokeball(it, &n, max, k, 0, a); else if (c == C_MENU) menu_icon(it, &n, max, k, a); else if (c == C_RESET) reset_icon(it, &n, max, k, 0, a); else bubble(it, &n, max, k, 0, 0, a);
             int sel = c == g_sel; float rr = k->r * (sel ? 1.22f : 1.12f);   // (the one a pinch sizes: a thicker, paler ring)
             dm_ovl_item *o = add(it, &n, max, k->cx, k->cy, rr, OVL_RING, 255, sel ? 245 : 210, sel ? 190 : 60, 0.95f * a); if (o) o->ring = clampf((sel ? 7.0f : 4.0f) * (g_h / 1080.0f) / rr, 0.02f, 0.3f); }
     } else if (g_visible) {
@@ -793,6 +807,7 @@ int front_overlay(dm_ovl_item *it, int max, int width, int height) {
                 add(it, &n, max, g_c[c].cx, g_c[c].cy, r * 0.14f, OVL_DISC, 255, 255, 255, 0.95f * (g_lockon ? 1.0f : al));
                 continue; }
             if (c == C_MENU) { menu_icon(it, &n, max, &g_c[c], idle ? fmaxf(al, 0.45f) : al); continue; }   // (never quite gone: it is how the settings are found)
+            if (c == C_RESET) { int on_r = 0; for (int i = 0; i < 10; i++) if (g_ptr[i].id >= 0 && g_ptr[i].target == C_RESET) on_r = 1; reset_icon(it, &n, max, &g_c[c], on_r, idle ? fmaxf(al, 0.45f) : al); continue; }
             bubble(it, &n, max, &g_c[c], on, 0, al);
             if (c >= C_UP && c <= C_RIGHT && al == 1.0f) { float r = g_c[c].r, ox = c == C_LEFT ? -0.42f : c == C_RIGHT ? 0.42f : 0, oy = c == C_UP ? -0.42f : c == C_DOWN ? 0.42f : 0;
                 add(it, &n, max, g_c[c].cx + ox * r, g_c[c].cy + oy * r, r * 0.22f, OVL_DISC, 255, 255, 255, 0.9f); } }

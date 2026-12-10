@@ -59,7 +59,7 @@ This fork builds on `simipoB/Galar-Native-Android` with low-spec optimizations, 
   - **Game speed (`DM_GAME_STEP`):** `Real time` mode prevents slow-motion down to 20 fps, capped at 50 ms (`DM_GAME_STEP_MAX_MS`, default `50`) so overworld wall/terrain collision stays intact on low-FPS devices.
   - **3D render scale:** Lowered options down to `35 %` (`0.35`) and `40 %` (`0.40`).
   - **Draw submission splitting (`DM_VK_SPLIT`):** Tunable `100` / `150` draw splits for GPU/CPU overlap.
-  - **Restart game:** One-tap relaunch in **☰ → System → Game**.
+  - **Restart game & On-Screen Reset:** One-tap relaunch in **☰ → System → Game** and an on-screen reset button (`⏻` next to `+`, toggleable in **☰ → Controls → Reset button**).
 
 ## What's new
 

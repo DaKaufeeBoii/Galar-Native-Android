@@ -82,8 +82,13 @@ public final class GameMenu {
     private static final String[][] TABS = { { "display", "Display" }, { "perf", "Performance" }, { "controls", "Controls" }, { "mods", "Mods" }, { "saves", "Saves" },
                                              { "online", "Online" }, { "system", "System" }, { "about", "About" } };
 
-    // android_main.c: what 0 = the menu, 1 = the controller buttons
-    public static void show(Activity a, int what) { a.runOnUiThread(() -> open(a, what == 1 ? "remap" : null)); }
+    // android_main.c: what 0 = the menu, 1 = the controller buttons, 2 = quick restart
+    public static void show(Activity a, int what) { a.runOnUiThread(() -> { if (what == 2) restartGame(a); else open(a, what == 1 ? "remap" : null); }); }
+    private static void restartGame(Activity a) {
+        Intent i = a.getPackageManager().getLaunchIntentForPackage(a.getPackageName());
+        if (i != null) { i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK); a.startActivity(i); }
+        Runtime.getRuntime().exit(0);
+    }
 
     private static void open(Activity a, String start) {
         if (dlg != null && dlg.isShowing()) { if (start != null) go(start); return; }
@@ -365,6 +370,8 @@ public final class GameMenu {
         // L3 / R3 (pressing the sticks, touch_ui.c): off by default, Sword and Shield hardly use them (the left stick whistles in the Wild Area)
         choice(a, "DM_TOUCH_L3R3", t(a, "L3 / R3 buttons"), new String[][] { { "", t(a, "Off"), t(a, "Off: no L3 / R3 on screen (a controller's stick buttons still work)") },
                                                                              { "on", t(a, "On"), t(a, "On: L3 and R3 above the sticks (move them with Move the touch controls)") } });
+        choice(a, "DM_TOUCH_RESET", t(a, "Reset button"), new String[][] { { "", t(a, "On"), t(a, "On: on-screen button next to + to restart the game quickly") },
+                                                                           { "off", t(a, "Off"), t(a, "Off: hidden from the screen") } });
         // the short click when a touch button is pressed (touch_ui.c): by default it goes with Rumble, so Rumble Off silences the phone entirely (#114)
         choice(a, "DM_TOUCH_HAPTIC", t(a, "Vibrate on press"), new String[][] { { "", t(a, "Like rumble"), t(a, "Like rumble: off when Rumble is Off") },
                                                                                 { "on", t(a, "On"), "" }, { "off", t(a, "Off"), "" } });
@@ -620,11 +627,7 @@ public final class GameMenu {
             redraw();
         });
         heading(a, t(a, "Game"));
-        action(a, t(a, "Restart game"), t(a, "Closes and relaunches the game without touching your save files."), () -> {
-            Intent i = a.getPackageManager().getLaunchIntentForPackage(a.getPackageName());
-            if (i != null) { i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK); a.startActivity(i); }
-            Runtime.getRuntime().exit(0);
-        });
+        action(a, t(a, "Restart game"), t(a, "Closes and relaunches the game without touching your save files."), () -> restartGame(a));
         heading(a, t(a, "Graphics driver"));
         action(a, t(a, "Graphics driver"), DriverPackages.label(DriverPackages.current(a)), () -> go("driver"));
         heading(a, t(a, "Language"));
