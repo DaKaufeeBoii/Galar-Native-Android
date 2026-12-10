@@ -1690,12 +1690,19 @@ static void vstep_tick(const win_t *o) {
 
     if (mode == 1) {
         static double s_smooth_ns = 33333334.0;
+        static uint64_t cap_ns = 0;
+        if (!cap_ns) {
+            const char *c = getenv("DM_GAME_STEP_MAX_MS");
+            double cap_ms = (c && *c) ? atof(c) : 50.0;
+            if (cap_ms < 17.0 || cap_ms > 84.0) cap_ms = 50.0;
+            cap_ns = (uint64_t)(cap_ms * 1000000.0 + 0.5);
+        }
         if (elapsed_ns > 100000000ull) elapsed_ns = 100000000ull;
         if (elapsed_ns < 16666667ull) elapsed_ns = 16666667ull;
         s_smooth_ns = s_smooth_ns * 0.75 + (double)elapsed_ns * 0.25;
+        if (s_smooth_ns > (double)cap_ns) s_smooth_ns = (double)cap_ns;
+        if (s_smooth_ns < 16666667.0) s_smooth_ns = 16666667.0;
         uint64_t step_ns = (uint64_t)(s_smooth_ns + 0.5);
-        if (step_ns > 83333334ull) step_ns = 83333334ull;
-        if (step_ns < 16666667ull) step_ns = 16666667ull;
         uint32_t ns = (uint32_t)step_ns;
 
         if (&dm_step_table && dm_step_table) {
@@ -1705,15 +1712,21 @@ static void vstep_tick(const win_t *o) {
         static uint32_t last_log_ms;
         uint32_t cur_ms = (uint32_t)(step_ns / 1000000ull);
         if (abs((int)cur_ms - (int)last_log_ms) >= 5 && nlog < 40) {
-            LOG("[nvn] game step: dynamic delta %.2f ms (%.1f effective game FPS, real time)", step_ns / 1e6, 1e9 / (double)step_ns);
+            LOG("[nvn] game step: dynamic delta %.2f ms (%.1f effective game FPS, real time, cap %.0f ms)", step_ns / 1e6, 1e9 / (double)step_ns, cap_ns / 1e6);
             last_log_ms = cur_ms;
         }
         if (&dm_step_word && dm_step_word) { dm_guest_write_prepare(dm_step_word, 4); __atomic_store_n((uint32_t *)dm_step_word, ns, __ATOMIC_RELAXED); }
     } else {
         int mult = live_fps() == 30 && dm_step_hz == 60 ? 2 : atomic_load(&dm_fps_dyn) && dm_step_hz == 60 && g_vs.k >= 1 && g_vs.k <= 2 ? g_vs.k : 1;
         uint32_t ns = (uint32_t)((1000000000ull * (uint64_t)mult + (uint64_t)dm_step_hz - 1) / (uint64_t)dm_step_hz);
-        { static uint32_t last; if (ns != last) { dm_guest_write_prepare(dm_step_word, 4); __atomic_store_n((uint32_t *)dm_step_word, ns, __ATOMIC_RELAXED); last = ns;
-              LOG("[nvn] game step: %.2f ms a frame%s", ns / 1e6, atomic_load(&dm_fps_dyn) ? " (Dynamic: the step follows the hold)" : ", as the 60 FPS mod"); } }
+        { static uint32_t last; if (ns != last) {
+            if (&dm_step_table && dm_step_table) {
+                static const uint64_t own[5] = { 16666667, 33333334, 50000000, 66666667, 83333334 };
+                dm_guest_write_prepare(dm_step_table, 40);
+                for (int i = 0; i < 5; i++) __atomic_store_n((uint64_t *)(dm_step_table + 8 * i), i == 1 ? (uint64_t)ns : own[i], __ATOMIC_RELAXED);
+            }
+            dm_guest_write_prepare(dm_step_word, 4); __atomic_store_n((uint32_t *)dm_step_word, ns, __ATOMIC_RELAXED); last = ns;
+            LOG("[nvn] game step: %.2f ms a frame%s", ns / 1e6, atomic_load(&dm_fps_dyn) ? " (Dynamic: the step follows the hold)" : ", as the 60 FPS mod"); } }
     }
     atomic_store(&g_fs_k, g_vs.k); held[g_vs.k]++;
     if (k0 && g_vs.k != k0 && nlog < 40) LOG("[nvn] frame step: hold %d → %d slots of %.2f ms at present %llu (cost %.2f slots, GPU %.2f)%s", k0, g_vs.k, v / 1e6,

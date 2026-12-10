@@ -334,7 +334,7 @@ public final class GameMenu {
                                                                                                : t(a, "60 fps: smoother; drops to 720p when needed to hold 60 (with Graphics on Auto or Adaptive)") } });
         if (!GameSettings.paldea(a)) choice(a, "DM_GAME_STEP", t(a, "Game speed"), new String[][] {
             { "", t(a, "Auto"), t(a, "Auto: Real time on budget chips (no slow motion), Steady on high-end chips") },
-            { "realtime", t(a, "Real time"), t(a, "Real time: normal game speed even when FPS drops below 30 (no slow motion)") },
+            { "realtime", t(a, "Real time"), t(a, "Real time: normal speed down to 20 fps (capped at 50 ms so collisions stay intact)") },
             { "steady", t(a, "Steady"), t(a, "Steady: fixed 33 ms step (runs in slow motion if FPS drops below 30)") } });
         if (GameActivity.sustainedSupported(a)) choice(a, "DM_SUSTAINED", t(a, "Sustained performance"), new String[][] {
             { "", t(a, "Off"), t(a, "Off: the phone's full speed, which drops when it gets hot") }, { "on", t(a, "On"), t(a, "On: a speed the phone can hold for hours, fewer slowdowns when hot") } });
@@ -584,6 +584,13 @@ public final class GameMenu {
         try { String v = GameSettings.get(a, "DM_RTC_OFFSET"); return v.isEmpty() ? 0L : Long.parseLong(v); }
         catch (NumberFormatException e) { return 0L; }
     }
+    private static void shiftRtcDays(Activity a, int days) {
+        long next = rtcOffsetSeconds(a) + (long) days * 86400L;
+        set(a, "DM_RTC_OFFSET", next == 0 ? "" : String.valueOf(next));
+        long d = next / 86400L;
+        say(t(a, "Virtual clock: %s%d day (total offset: %s%d d).", days >= 0 ? "+" : "", days, d >= 0 ? "+" : "", d));
+        redraw();
+    }
     private static void system(Activity a) {
         heading(a, t(a, "Time / Den skip"));
         long offSec = rtcOffsetSeconds(a), offDays = offSec / 86400L;
@@ -600,13 +607,8 @@ public final class GameMenu {
             tc.addView(warn);
         }
         LinearLayout tr = new LinearLayout(a); tc.addView(tr);
-        button(a, tr, t(a, "+1 Day (Den Skip)"), true, () -> {
-            long next = rtcOffsetSeconds(a) + 86400L;
-            set(a, "DM_RTC_OFFSET", next == 0 ? "" : String.valueOf(next));
-            long d = next / 86400L;
-            say(t(a, "Virtual clock: +1 day (total offset: %s%d d).", d >= 0 ? "+" : "", d));
-            redraw();
-        });
+        button(a, tr, t(a, "+1 Day (Den Skip)"), true, () -> shiftRtcDays(a, 1));
+        button(a, tr, t(a, "-1 Day"), false, () -> shiftRtcDays(a, -1));
         if (offSec != 0) button(a, tr, t(a, "Reset Clock"), false, () -> {
             set(a, "DM_RTC_OFFSET", "");
             say(t(a, "Virtual clock synced to system time."));

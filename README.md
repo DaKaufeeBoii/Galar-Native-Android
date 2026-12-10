@@ -45,6 +45,22 @@
 | **Xclipse 540 / 940** | Stock | Crash fixes (#41, #45), awaiting reports. |
 | **PowerVR** (Tensor G5 / G6) | Stock | Untested. |
 
+## Low-Spec Fork Features (`DaKaufeeBoii/Galar-Native-Android`)
+
+This fork builds on `simipoB/Galar-Native-Android` with low-spec optimizations, quality-of-life tools, and in-app utilities:
+
+- **In-App Virtual RTC & Den Date-Skip Exploit (☰ → System → Time / Den skip):**
+  - **`+1 Day (Den Skip)`**, **`-1 Day`**, and **`Reset Clock`** shift `nn::time` wall-clock queries (`DM_RTC_OFFSET` in `env.txt`) without touching `StandardSteadyClock` (no physics/audio desync).
+  - **Solo Local Wireless (`DM_LDN=solo`, ☰ → Online → Local wireless):** Opens a local-only virtual lobby (`127.0.0.1`) so **"Invite Others"** on Max Raid Dens works offline without Wi-Fi and even with mods enabled.
+  - Note: Moving the clock backward (`-1 Day` or `Reset Clock`) outside a den lobby triggers the game's 24-hour timed-event lock, matching real Switch behavior.
+- **In-App Auto-Updater (☰ → About → Check for Updates):**
+  - Supports `-lowspec` release tags (`vX.Y.Z-lowspec`), verifies update APKs against the installed app's signing certificate, and provides an in-menu **Install update** button.
+- **Low-Spec & UX Additions:**
+  - **Game speed (`DM_GAME_STEP`):** `Real time` mode prevents slow-motion down to 20 fps, capped at 50 ms (`DM_GAME_STEP_MAX_MS`, default `50`) so overworld wall/terrain collision stays intact on low-FPS devices.
+  - **3D render scale:** Lowered options down to `35 %` (`0.35`) and `40 %` (`0.40`).
+  - **Draw submission splitting (`DM_VK_SPLIT`):** Tunable `100` / `150` draw splits for GPU/CPU overlap.
+  - **Restart game:** One-tap relaunch in **☰ → System → Game**.
+
 ## What's new
 
 **v0.96** (pre-release). Galar Native, Arceus Native and Paldea Native now share one engine and one version number. Install over v0.94 or the v0.95 preview; no new setup is needed. Full notes: [releases page](https://github.com/simipoB/Galar-Native-Android/releases).
