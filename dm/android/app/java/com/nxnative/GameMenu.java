@@ -113,7 +113,7 @@ public final class GameMenu {
         w.setWindowAnimations(android.R.style.Animation_InputMethod);   // (slides in from the edge)
         hideBars(w);
         d.setOnKeyListener((x, kc, e) -> remapKey(kc, e));
-        d.setOnDismissListener(x -> { dlg = null; RESTART.clear(); capture = null; });
+        d.setOnDismissListener(x -> { dlg = null; RESTART.clear(); capture = null; AppUpdater.listener = null; });
         dlg = d; d.show(); hideBars(w);
         go(page);
     }
@@ -556,9 +556,14 @@ public final class GameMenu {
         TextView link = text(a, t(a, "Official downloads: %s", dl), 13, accent(a), false); link.setPadding(0, dp(a, 6), 0, 0);
         link.setOnClickListener(v -> { try { a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(dl))); } catch (Exception e) { } });
         c.addView(link);
-        TextView updateBtn = text(a, t(a, "Check for Updates"), 13, accent(a), true); updateBtn.setPadding(0, dp(a, 8), 0, 0);
-        updateBtn.setOnClickListener(v -> AppUpdater.check(a, false));
-        c.addView(updateBtn);
+        AppUpdater.listener = () -> { if (dlg != null && dlg.isShowing() && page.equals("about")) redraw(); };
+        LinearLayout ur = new LinearLayout(a); c.addView(ur);
+        button(a, ur, t(a, "Check for Updates"), false, () -> AppUpdater.check(a, true));
+        if (AppUpdater.canInstall(a)) button(a, ur, t(a, "Install update"), true, () -> AppUpdater.install(a));
+        String upStatus = AppUpdater.status(a);
+        if (!upStatus.isEmpty()) { TextView us = text(a, upStatus, 13, SUB, false); us.setPadding(0, dp(a, 6), 0, 0); c.addView(us); }
+        String upNotes = AppUpdater.notes(a);
+        if (!upNotes.isEmpty()) { TextView un = text(a, upNotes, 12, SUB, false); un.setPadding(0, dp(a, 4), 0, 0); c.addView(un); }
         // the credits: the copyright lines of the app's licence, then the licence itself
         String own = asset(a, "licenses/LICENSE.txt"); StringBuilder who = new StringBuilder();
         for (String l : own.split("\n")) { String s_ = l.trim();   // (not the GPL text's own copyright line, and each holder once: NOTICE and LICENSE-MIT both name them)

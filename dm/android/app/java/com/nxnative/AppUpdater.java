@@ -52,8 +52,8 @@ final class AppUpdater {
     static void setAuto(Context c, boolean on) { prefs(c).edit().putBoolean("auto", on).apply(); }
     static boolean busy() { return state == CHECKING || state == DOWNLOADING || state == CONFIRM; }
 
-    // "v0.96", "0.96", "v1.0.2" → {0, 96, 0}; anything else (v0.95-pre, mali-test-1) is no version to update to
-    private static final Pattern VER = Pattern.compile("v?(\\d{1,5})\\.(\\d{1,5})(?:\\.(\\d{1,5}))?");
+    // "v0.96", "0.96", "v1.0.2", "v1.1.0-lowspec" → {1, 1, 0}; anything else (pre-release words without digits) is no version to update to
+    private static final Pattern VER = Pattern.compile("v?(\\d{1,5})\\.(\\d{1,5})(?:\\.(\\d{1,5}))?(?:-[A-Za-z0-9._-]+)?");
     static int[] version(String s) {
         Matcher m = VER.matcher(s == null ? "" : s.trim()); if (!m.matches()) return null;
         return new int[] { Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), m.group(3) == null ? 0 : Integer.parseInt(m.group(3)) };
@@ -92,7 +92,7 @@ final class AppUpdater {
     // The app starts (SetupActivity): say that an update found earlier is waiting, and look again when the last look is a day old. The start itself never waits for it
     static void atStart(Activity a, boolean official) {
         File old = apk(a); if (old.exists() && available(a).isEmpty()) old.delete();   // (the update it held is installed)
-        if (!official || !auto(a) || repo(a).isEmpty()) return;
+        if (!auto(a) || repo(a).isEmpty()) return;
         SharedPreferences p = prefs(a); long now = System.currentTimeMillis();
         announce(a);
         if (Math.abs(now - p.getLong("checked", 0)) >= DAY) check(a, false);
@@ -161,7 +161,10 @@ final class AppUpdater {
             Signature[] sg = pi.signingInfo == null ? null : pi.signingInfo.getApkContentsSigners();
             if (sg == null || sg.length == 0) return true;
             String[] d = new String[sg.length]; for (int i = 0; i < sg.length; i++) d[i] = BuildSigner.sha256(sg[i].toByteArray());
-            return BuildSigner.official(d);
+            String[] cur = BuildSigner.digests(c);
+            if (cur == null || cur.length == 0) return BuildSigner.official(d);
+            for (String x : d) for (String y : cur) if (x != null && x.equalsIgnoreCase(y)) return true;
+            return false;
         } catch (Exception e) { return false; }
     }
     // Hand the file to the system's installer. It answers through the broadcast below: first "the player must confirm" with the screen to show, then the outcome
