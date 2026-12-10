@@ -49,6 +49,7 @@ static int parse_ldn_mode(const char *m) { return m && !strcmp(m, "solo") ? 2 : 
 static void ldn_mode_init(void) { atomic_store(&g_ldn_mode, parse_ldn_mode(getenv("DM_LDN"))); }
 static int ldn_mode(void) { pthread_once(&g_ldn_mode_once, ldn_mode_init); return atomic_load(&g_ldn_mode); }
 void dm_ldn_set_mode(const char *mode) { pthread_once(&g_ldn_mode_once, ldn_mode_init); atomic_store(&g_ldn_mode, parse_ldn_mode(mode)); }
+int dm_ldn_is_solo(void) { return ldn_mode() == 2; }
 static long vsend(int fd, const void *b, size_t n, uint32_t ip, uint16_t port) {   // a datagram on the virtual network
     struct sockaddr_in to = { .sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(ip) }; return relay_sendto(fd, b, n, &to); }
 

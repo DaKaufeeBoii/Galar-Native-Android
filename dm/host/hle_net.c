@@ -63,13 +63,20 @@ __attribute__((weak)) int relay_bind(int fd, const struct sockaddr_in *a);
 __attribute__((weak)) void relay_close(int fd);
 __attribute__((weak)) int relay_sockname(int fd, struct sockaddr_in *a);
 
+__attribute__((weak)) int dm_ldn_is_solo(void);
+static void solo_rewrite(struct sockaddr_in *h) {
+    if (&dm_ldn_is_solo && dm_ldn_is_solo() && h->sin_addr.s_addr == htonl(0x0A0D0001u))
+        h->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+}
+
 static int sk_socket(int dom, int type, int proto) { if (dom != 2) { t_skerr = 47; return -1; } return sk_ret(socket(AF_INET, type & 0xf, proto)); }
 static int sk_bind(int s, const uint8_t *a, unsigned n) {
     struct sockaddr_in h; if (!to_host(a, n, &h)) return sk_err();
     if (relay_owns && relay_bind && relay_owns(h.sin_addr.s_addr)) { int r = relay_bind(s, &h); return r < 0 ? sk_err() : sk_ret(0); }   // the virtual address: the phone binds any address
+    solo_rewrite(&h);
     return sk_ret(bind(s, (struct sockaddr *)&h, sizeof h));
 }
-static int sk_connect(int s, const uint8_t *a, unsigned n) { struct sockaddr_in h; if (!to_host(a, n, &h)) return sk_err(); return sk_ret(connect(s, (struct sockaddr *)&h, sizeof h)); }
+static int sk_connect(int s, const uint8_t *a, unsigned n) { struct sockaddr_in h; if (!to_host(a, n, &h)) return sk_err(); solo_rewrite(&h); return sk_ret(connect(s, (struct sockaddr *)&h, sizeof h)); }
 static int sk_accept(int s, uint8_t *a, unsigned *n) { struct sockaddr_in h; socklen_t l = sizeof h; int r = accept(s, (struct sockaddr *)&h, &l); if (r >= 0) from_host(&h, a, n); return sk_ret(r); }
 static int sk_name(int s, uint8_t *a, unsigned *n, int peer) {
     struct sockaddr_in h; socklen_t l = sizeof h;
@@ -86,6 +93,7 @@ static long sk_sendto(int s, const void *b, unsigned long n, int f, const uint8_
     if (!a) { long r = send(s, b, n, msg_flags(f)); return r < 0 ? sk_err() : (t_skerr = 0, r); }
     struct sockaddr_in h; if (!to_host(a, al, &h)) return sk_err();
     if (relay_owns && relay_sendto && relay_owns(h.sin_addr.s_addr)) { long r = relay_sendto(s, b, n, &h); return r < 0 ? sk_err() : (t_skerr = 0, r); }
+    solo_rewrite(&h);
     long r = sendto(s, b, n, msg_flags(f), (struct sockaddr *)&h, sizeof h); return r < 0 ? sk_err() : (t_skerr = 0, r);
 }
 static int sk_setopt(int s, int l, int o, const void *v, unsigned n) {
