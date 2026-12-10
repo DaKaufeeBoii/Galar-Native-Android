@@ -219,6 +219,7 @@ static void start_thread(void *(*fn)(void *)) { pthread_t t; if (!pthread_create
 // ---------- the API ----------
 HLE_FORCE("_ZN2nn3ldn10InitializeEv", "local wireless over the phone's Wi-Fi (off while mods are on)", Result, h_ldn_Init, void) {
     pthread_mutex_lock(&g_mu); Result r = RES_OK;
+    if (g_state != ST_NONE) teardown_locked();
     int mode = ldn_mode(); const char *room = getenv("DM_RELAY_ROOM");
     g_solo = 0; g_relay = 0;
     if (mode == 0 && !(room && *room)) { LOG("[ldn] local play is off (menu: Online, Local wireless; DM_LDN=1 or solo turns it on)"); r = RES_FAIL; }
@@ -241,12 +242,19 @@ HLE_FORCE("_ZN2nn3ldn8GetStateEv", "local wireless state", int, h_ldn_State, voi
 HLE_FORCE("_ZN2nn3ldn22AttachStateChangeEventEPNS_2os15SystemEventTypeE", "local wireless state event: fires on every change", void, h_ldn_Attach, void *e) { hle_bind_system_event(e, 0); g_ev = e; }
 HLE_FORCE("_ZN2nn3ldn19GetDisconnectReasonEv", "local wireless: why the last network ended", int, h_ldn_DiscReason, void) { return g_reason; }
 
-HLE_FORCE("_ZN2nn3ldn15OpenAccessPointEv", "local wireless: host mode", Result, h_ldn_OpenAp, void) { if (g_state != ST_INIT) return RES_FAIL; g_state = ST_AP; ev(); return RES_OK; }
+HLE_FORCE("_ZN2nn3ldn15OpenAccessPointEv", "local wireless: host mode", Result, h_ldn_OpenAp, void) {
+    pthread_mutex_lock(&g_mu);
+    if (g_state != ST_INIT) { LOG("[ldn] OpenAccessPoint fail: state=%d", g_state); pthread_mutex_unlock(&g_mu); return RES_FAIL; }
+    g_state = ST_AP; ev(); pthread_mutex_unlock(&g_mu); return RES_OK;
+}
 HLE_FORCE("_ZN2nn3ldn16CloseAccessPointEv", "local wireless: host mode left", Result, h_ldn_CloseAp, void) {
-    pthread_mutex_lock(&g_mu); teardown_locked(); g_state = ST_INIT; ev(); pthread_mutex_unlock(&g_mu); return RES_OK; }
+    pthread_mutex_lock(&g_mu);
+    if (g_state == ST_NONE) { LOG("[ldn] CloseAccessPoint fail: state=%d", g_state); pthread_mutex_unlock(&g_mu); return RES_FAIL; }
+    teardown_locked(); g_state = ST_INIT; ev(); pthread_mutex_unlock(&g_mu); return RES_OK;
+}
 static Result create(const uint8_t *nc, const uint8_t *sc, const uint8_t *uc) {
     pthread_mutex_lock(&g_mu);
-    if (g_state != ST_AP) { pthread_mutex_unlock(&g_mu); return RES_FAIL; }
+    if (g_state != ST_AP) { LOG("[ldn] CreateNetwork fail: state=%d", g_state); pthread_mutex_unlock(&g_mu); return RES_FAIL; }
     memset(g_ni, 0, NI_SIZE); memcpy(g_ni, nc, 0x10);                                            // IntentId
     for (int i = 0; i < 16; i++) { g_ni[0x10 + i] = (uint8_t)rand(); g_ni[LDN + i] = (uint8_t)rand(); }   // SessionId, ServerRandom
     mac_of(g_ip, g_ni + 0x20);                                                                   // Bssid
@@ -295,7 +303,11 @@ HLE_FORCE("_ZN2nn3ldn6RejectENS0_11Ipv4AddressE", "local wireless: a member sent
     for (int k = 1; k < MAXN; k++) if (g_member[k] >= 0 && rd32(g_ni + NODES + k * NODE) == ip) { close(g_member[k]); g_member[k] = -1; memset(g_ni + NODES + k * NODE, 0, NODE); members_update_locked(); }
     pthread_mutex_unlock(&g_mu); return RES_OK; }
 
-HLE_FORCE("_ZN2nn3ldn11OpenStationEv", "local wireless: join mode", Result, h_ldn_OpenSta, void) { if (g_state != ST_INIT) return RES_FAIL; g_state = ST_STATION; ev(); return RES_OK; }
+HLE_FORCE("_ZN2nn3ldn11OpenStationEv", "local wireless: join mode", Result, h_ldn_OpenSta, void) {
+    pthread_mutex_lock(&g_mu);
+    if (g_state != ST_INIT) { LOG("[ldn] OpenStation fail: state=%d", g_state); pthread_mutex_unlock(&g_mu); return RES_FAIL; }
+    g_state = ST_STATION; ev(); pthread_mutex_unlock(&g_mu); return RES_OK;
+}
 HLE_FORCE("_ZN2nn3ldn12CloseStationEv", "local wireless: join mode left", Result, h_ldn_CloseSta, void) {
     pthread_mutex_lock(&g_mu); teardown_locked(); g_state = ST_INIT; ev(); pthread_mutex_unlock(&g_mu); return RES_OK; }
 // ScanFilter 0x60: NetworkId 0x20, NetworkType +0x20, Bssid +0x24, Ssid +0x2a, Flag +0x5c (1 LocalCommunicationId, 2 SessionId, 4 NetworkType, 8 Bssid, 16 Ssid, 32 SceneId, 64 IntentId, 128 NetworkId)
@@ -308,7 +320,7 @@ static int passes(const uint8_t *ni, const uint8_t *f) {
     return 1;
 }
 static Result scan(uint8_t *out, int *count, int max, const uint8_t *filter) {
-    if (count) *count = 0; if (g_state != ST_STATION && g_state != ST_AP) return RES_FAIL;
+    if (count) *count = 0; if (g_state != ST_STATION && g_state != ST_AP) { LOG("[ldn] Scan fail: state=%d", g_state); return RES_FAIL; }
     if (g_solo) return RES_OK;
     int s = socket(AF_INET, SOCK_DGRAM, 0), one = 1; if (s < 0) return RES_FAIL;
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one); setsockopt(s, SOL_SOCKET, SO_BROADCAST, &one, sizeof one);

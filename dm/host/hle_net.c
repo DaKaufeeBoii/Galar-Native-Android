@@ -34,8 +34,14 @@ static int bsd_errno(int e) {   // Linux → FreeBSD
         case EADDRNOTAVAIL: return 49; case ENETDOWN: return 50; case ENETUNREACH: return 51; case ECONNABORTED: return 53; case ECONNRESET: return 54; case ENOBUFS: return 55;
         case EISCONN: return 56; case ENOTCONN: return 57; case ETIMEDOUT: return 60; case ECONNREFUSED: return 61; case EHOSTUNREACH: return 65; default: return e; }
 }
-static int sk_err(void) { t_skerr = bsd_errno(errno); return -1; }
-static int sk_ret(long r) { if (r < 0) return sk_err(); t_skerr = 0; return (int)r; }
+static int sk_err_at(const char *op) {
+    int e = errno; t_skerr = bsd_errno(e);
+    if (e != EAGAIN && e != EINPROGRESS) { static int nl; if (nl++ < 40) LOG("[net] %s failed: errno=%d (%s) -> bsd=%d", op, e, strerror(e), t_skerr); }
+    return -1;
+}
+static int sk_err(void) { return sk_err_at("socket"); }
+static int sk_ret_at(const char *op, long r) { if (r < 0) return sk_err_at(op); t_skerr = 0; return (int)r; }
+static int sk_ret(long r) { return sk_ret_at("socket", r); }
 // FreeBSD sockaddr_in: u8 len, u8 family, u16 port, u32 address (network order), 8 zero bytes
 static int to_host(const uint8_t *a, unsigned n, struct sockaddr_in *o) {
     if (!a || n < 8) { errno = EINVAL; return 0; } memset(o, 0, sizeof *o); o->sin_family = a[1] ? a[1] : AF_INET; memcpy(&o->sin_port, a + 2, 2); memcpy(&o->sin_addr, a + 4, 4); return 1;
@@ -71,12 +77,12 @@ static void solo_rewrite(struct sockaddr_in *h) {
 
 static int sk_socket(int dom, int type, int proto) { if (dom != 2) { t_skerr = 47; return -1; } return sk_ret(socket(AF_INET, type & 0xf, proto)); }
 static int sk_bind(int s, const uint8_t *a, unsigned n) {
-    struct sockaddr_in h; if (!to_host(a, n, &h)) return sk_err();
-    if (relay_owns && relay_bind && relay_owns(h.sin_addr.s_addr)) { int r = relay_bind(s, &h); return r < 0 ? sk_err() : sk_ret(0); }   // the virtual address: the phone binds any address
+    struct sockaddr_in h; if (!to_host(a, n, &h)) return sk_err_at("bind(addr)");
+    if (relay_owns && relay_bind && relay_owns(h.sin_addr.s_addr)) { int r = relay_bind(s, &h); return r < 0 ? sk_err_at("bind(relay)") : sk_ret(0); }   // the virtual address: the phone binds any address
     solo_rewrite(&h);
-    return sk_ret(bind(s, (struct sockaddr *)&h, sizeof h));
+    return sk_ret_at("bind", bind(s, (struct sockaddr *)&h, sizeof h));
 }
-static int sk_connect(int s, const uint8_t *a, unsigned n) { struct sockaddr_in h; if (!to_host(a, n, &h)) return sk_err(); solo_rewrite(&h); return sk_ret(connect(s, (struct sockaddr *)&h, sizeof h)); }
+static int sk_connect(int s, const uint8_t *a, unsigned n) { struct sockaddr_in h; if (!to_host(a, n, &h)) return sk_err_at("connect(addr)"); solo_rewrite(&h); return sk_ret_at("connect", connect(s, (struct sockaddr *)&h, sizeof h)); }
 static int sk_accept(int s, uint8_t *a, unsigned *n) { struct sockaddr_in h; socklen_t l = sizeof h; int r = accept(s, (struct sockaddr *)&h, &l); if (r >= 0) from_host(&h, a, n); return sk_ret(r); }
 static int sk_name(int s, uint8_t *a, unsigned *n, int peer) {
     struct sockaddr_in h; socklen_t l = sizeof h;
