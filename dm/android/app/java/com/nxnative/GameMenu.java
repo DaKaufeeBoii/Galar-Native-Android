@@ -515,6 +515,12 @@ public final class GameMenu {
     // Online room (hle_relay.c, dm/server): local play with players elsewhere through a room server someone hosts (their own Railway service, or any PC); everyone enters the
     // same server address and room code. Applies from the next start; mods stay off for local play, as on Wi-Fi
     private static void online(Activity a) {
+        heading(a, t(a, "Local play"));
+        choice(a, "DM_LDN", t(a, "Local wireless"), new String[][] {
+            { "", t(a, "Off"), t(a, "Off: saves memory and avoids Dynamax crashes when playing alone.") },
+            { "solo", t(a, "Solo (Den skip)"), t(a, "Solo (Den skip): lets \"Invite Others\" open a local raid lobby offline or with mods, without Wi-Fi or multiplayer.") },
+            { "1", t(a, "On (Wi-Fi)"), t(a, "On (Wi-Fi): local play with nearby phones on the same Wi-Fi (mods must be off).") }
+        });
         heading(a, t(a, "Online room"));
         note(a, t(a, "Play the game's local link battles, trades and raids with friends anywhere: everyone enters the same room server and room code. Host your own server (dm/server in the project: Railway or any PC). Mods must be off."));
         String room = GameSettings.get(a, "DM_RELAY_ROOM");
@@ -569,7 +575,43 @@ public final class GameMenu {
             LinearLayout tc = card(a); titleRow(a, tc, f[1], null); tc.addView(text(a, f[2], 13, SUB, false)); reveal(a, tc, t(a, "Show the license"), asset(a, "licenses/" + f[0]));
         }
     }
+    private static long rtcOffsetSeconds(Activity a) {
+        try { String v = GameSettings.get(a, "DM_RTC_OFFSET"); return v.isEmpty() ? 0L : Long.parseLong(v); }
+        catch (NumberFormatException e) { return 0L; }
+    }
     private static void system(Activity a) {
+        heading(a, t(a, "Time / Den skip"));
+        long offSec = rtcOffsetSeconds(a), offDays = offSec / 86400L;
+        String vDate = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+            .format(new java.util.Date(System.currentTimeMillis() + offSec * 1000L));
+        String tag = offSec == 0 ? t(a, "System time") : (offDays >= 0 ? "+" : "") + offDays + " d";
+        LinearLayout tc = card(a);
+        titleRow(a, tc, t(a, "Virtual clock"), tag);
+        tc.addView(text(a, t(a, "Clock: %s. While searching in \"Invite Others\" on a Max Raid Den, tap +1 Day then quit searching (B) to reroll.", vDate), 13, SUB, false));
+        String ldn = GameSettings.get(a, "DM_LDN"), room = GameSettings.get(a, "DM_RELAY_ROOM");
+        if (ldn.isEmpty() && room.isEmpty()) {
+            TextView warn = text(a, "\u26A0 " + t(a, "Local wireless is Off: enable Solo (Den skip) so \"Invite Others\" can open a den lobby."), 13, WARN, false);
+            warn.setPadding(0, dp(a, 6), 0, 0);
+            tc.addView(warn);
+        }
+        LinearLayout tr = new LinearLayout(a); tc.addView(tr);
+        button(a, tr, t(a, "+1 Day (Den Skip)"), true, () -> {
+            long next = rtcOffsetSeconds(a) + 86400L;
+            set(a, "DM_RTC_OFFSET", next == 0 ? "" : String.valueOf(next));
+            long d = next / 86400L;
+            say(t(a, "Virtual clock: +1 day (total offset: %s%d d).", d >= 0 ? "+" : "", d));
+            redraw();
+        });
+        if (offSec != 0) button(a, tr, t(a, "Reset Clock"), false, () -> {
+            set(a, "DM_RTC_OFFSET", "");
+            say(t(a, "Virtual clock synced to system time."));
+            redraw();
+        });
+        if (ldn.isEmpty() && room.isEmpty()) button(a, tr, t(a, "Enable Solo Lobby"), false, () -> {
+            set(a, "DM_LDN", "solo");
+            say(t(a, "Solo local wireless lobby enabled."));
+            redraw();
+        });
         heading(a, t(a, "Game"));
         action(a, t(a, "Restart game"), t(a, "Closes and relaunches the game without touching your save files."), () -> {
             Intent i = a.getPackageManager().getLaunchIntentForPackage(a.getPackageName());
